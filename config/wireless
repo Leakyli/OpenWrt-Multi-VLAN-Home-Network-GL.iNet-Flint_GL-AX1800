@@ -1,0 +1,99 @@
+# /etc/config/wireless — OpenWrt (GL.iNet Flint / GL-AX1800)
+# Qualcomm ath11k driver stack (surfaced via mac80211-style UCI on GL.iNet firmware).
+# radio0 = 5 GHz, radio1 = 2.4 GHz.
+#
+# Hard rules learned the hard way:
+#   - NEVER hardcode option ifname / option macaddr / option bssid — the driver
+#     must derive sequential, non-conflicting virtual MACs automatically.
+#     Static values cause VAP startup failures ("Wireless is not associated")
+#     and get clobbered by firmware upgrade migration scripts.
+#   - LuCI multi-selection appends 'list network' entries instead of replacing
+#     them (wireless binds only to the first) — edit this file over SSH.
+#
+# Deploy: copy to /etc/config/wireless, replace passphrase placeholders, then:
+#   uci commit wireless && wifi reload
+#
+# Passphrases below are PLACEHOLDERS — the real values were stripped before
+# publishing this repo. Replace YOUR_*_WIFI_PASSPHRASE with your own.
+
+config wifi-device 'radio0'
+	option type 'mac80211'
+	option path 'platform/soc/c000000.wifi'
+	option band '5g'
+	option channel '44'
+	option htmode 'HE80'
+	option country 'MY'
+	option cell_density '0'
+	option disabled '0'
+
+config wifi-device 'radio1'
+	option type 'mac80211'
+	option path 'platform/soc/c000000.wifi+1'
+	option band '2g'
+	option channel '6'
+	option htmode 'HE20'
+	option country 'MY'
+	option cell_density '0'
+	option disabled '0'
+
+# --- 1. Admin Network: Admin (VLAN 1 / lan) ---
+config wifi-iface 'priv_5g'
+	option device 'radio0'
+	option mode 'ap'
+	option ssid 'Admin'
+	option network 'lan'
+	option encryption 'sae-mixed'
+	option key 'YOUR_PRIVATE_WIFI_PASSPHRASE'
+
+config wifi-iface 'priv_2g'
+	option device 'radio1'
+	option mode 'ap'
+	option ssid 'Admin'
+	option network 'lan'
+	option encryption 'sae-mixed'
+	option key 'YOUR_PRIVATE_WIFI_PASSPHRASE'
+
+# --- 2. IoT Network: IoT (VLAN 20 / iot — 2.4 GHz Only) ---
+config wifi-iface 'iot_2g'
+	option device 'radio1'
+	option mode 'ap'
+	option ssid 'IoT'
+	option network 'iot'
+	option encryption 'psk2'
+	option key 'YOUR_IOT_WIFI_PASSPHRASE'
+
+# --- 3. Housemates Network: Housemates (VLAN 30 / housemates) ---
+config wifi-iface 'hm_5g'
+	option device 'radio0'
+	option mode 'ap'
+	option ssid 'Housemates'
+	option network 'housemates'
+	option encryption 'sae-mixed'
+	option key 'YOUR_HOUSEMATES_WIFI_PASSPHRASE'
+
+config wifi-iface 'hm_2g'
+	option device 'radio1'
+	option mode 'ap'
+	option ssid 'Housemates'
+	option network 'housemates'
+	option encryption 'sae-mixed'
+	option key 'YOUR_HOUSEMATES_WIFI_PASSPHRASE'
+
+# --- 4. Guest Network: Guests (VLAN 40 / vlan_guest) ---
+config wifi-iface 'gst_5g'
+	option device 'radio0'
+	option mode 'ap'
+	option ssid 'Guests'
+	option network 'vlan_guest'
+	option isolate '1'
+	option encryption 'sae-mixed'
+	option key 'YOUR_GUEST_WIFI_PASSPHRASE'
+
+config wifi-iface 'gst_2g'
+	option device 'radio1'
+	option mode 'ap'
+	option ssid 'Guests'
+	option network 'vlan_guest'
+	option isolate '1'
+	option encryption 'sae-mixed'
+	option key 'YOUR_GUEST_WIFI_PASSPHRASE'

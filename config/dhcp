@@ -1,0 +1,31 @@
+# /etc/config/dhcp — OpenWrt
+# Per-VLAN DHCP servers. Each tenant VLAN gets its own lease pool.
+# Deploy: copy to /etc/config/dhcp, then: uci commit dhcp
+
+config dhcp 'lan'
+	option interface 'lan'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'
+
+config dhcp 'iot'
+	option interface 'iot'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'
+
+config dhcp 'housemates'
+	option interface 'housemates'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'
+
+config dhcp 'vlan_guest'
+	option interface 'vlan_guest'
+	option start '100'
+	option limit '150'
+	option leasetime '12h'
+	option dhcpv4 'server'

@@ -1,0 +1,14 @@
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Firmware / config backups (sysupgrade archives)
+*.tar.gz
+
+# Editors
+.vscode/
+.idea/
+
+# Editor swap / backup files
+*~

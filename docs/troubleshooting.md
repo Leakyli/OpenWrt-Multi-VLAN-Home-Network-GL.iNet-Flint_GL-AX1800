@@ -1,0 +1,93 @@
+# Comprehensive Troubleshooting & Case Archive
+
+Some issues that occured while implementing this design in real world application, I also included the solutions and roundabout ways I did to fix it, not so sure if it is completely correct but it does work for me.
+
+## Case 1: WAN Transition & PPPoE Credential Recovery
+
+- **Challenge:** Converting the Huawei ONT to Bridge WAN disabled internal routing, dropping the active PPPoE session without a recorded password.
+- **Root Cause:** TIME Fiber embeds the PPPoE secret inside the uneditable `2_INTERNET_R_VID_499` profile.
+- **Resolution:** Went onto TIME's Selfcare portal to retrieve personal PPPoE credential.
+
+## Case 2: 90-Second LuCI Rollback Safety Loop
+
+- **Challenge:** Applying bridge changes in LuCI consistently triggered: _"Failed to confirm apply within 90s, waiting for rollback..."_, reverting configuration edits.
+- **Root Cause:** When OpenWrt restarts switch configurations on bridge VLAN filter commits, physical link negotiation drops for 2 to 4 seconds. Workstations set to automatic DHCP dump their IP lease and assign an APIPA address (169.254.x.x), preventing the browser from reaching 192.168.8.1 to confirm the commit.
+- **Resolution:** Manually assigned a static IPv4 address (192.168.8.50, subnet 255.255.255.0, gateway 192.168.8.1) to the management computer during staging, maintaining browser socket connectivity during switch reboots.
+
+## Case 3: Factory Interface and Software Bridge Collision
+
+- **Challenge:** Creating an interface named `guest` generated backend configuration warnings and routing loop anomalies.
+- **Root Cause:** Factory GL.iNet firmware installs a default guest network bound to an internal `br-guest` software bridge (192.168.9.x). Creating an interface with the same name caused firewall zone and routing namespace overlaps.
+- **Resolution:** Deleted the factory interface and named the VLAN 40 logical gateway **vlan_guest**, binding it directly to `br-lan.40`.
+
+## Case 4: Management Lockout via Switch Decoupling
+
+- **Challenge:** Enabling 802.1Q Bridge VLAN filtering caused <http://192.168.8.1> to become unreachable, requiring a hardware factory reset.
+- **Root Cause:** The default `lan` logical interface was bound to raw `br-lan`. After enabling switch VLAN filtering, physical port eth1 was set to untagged VLAN 1 (`eth1:u*`). Because the router's IP was tied to the unencapsulated bridge master rather than the VLAN 1 tag, the CPU interface and physical port ended up on separate broadcast domains.
+- **Resolution:** Updated `/etc/config/network` so the `lan` interface binds directly to sub-interface **br-lan.1**, keeping CPU management and physical port eth1 in the same broadcast domain.
+
+## Case 5: DHCP Starvation and DNS Failure on Untrusted Segments
+
+- **Challenge:** Devices connecting to Housemates or IoT connected to Wi-Fi, but failed to obtain IP leases or resolve domains.
+- **Root Cause:** Untrusted zones had their firewall **Input** policy set to REJECT. This dropped inbound DHCP broadcasts (UDP port 67) and DNS requests (UDP/TCP port 53) directed to the router.
+- **Resolution:** Configured all untrusted zones with **Input: ACCEPT**, **Output: ACCEPT**, and **Forward: REJECT**. Inter-zone traversal is blocked at the forwarding stage, while router management ports are blocked using dedicated drop rules.
+
+## Case 6: Netfilter Character Limits & Port Syntax Parsing
+
+- **Challenge:** Firewall rules failed to compile, throwing configuration errors in system logs.
+- **Root Cause:** Linux netfilter chains enforce an 11-character limit on custom zone names; `housemates_zone` exceeded this threshold. Additionally, LuCI's port parser requires space-delimited entries rather than commas.
+- **Resolution:** Renamed the zone to **housemates** (10 characters) and formatted port lists using spaces: `80 443 8080 22`.
+
+## Case 7: LuCI Multi-Selection Interface Jumping
+
+- **Challenge:** Wi-Fi networks randomly switched VLANs or reverted to default LAN assignments.
+- **Root Cause:** Toggling networks within LuCI's web interface appends `list network 'lan'`, `list network 'housemates'` entries rather than overwriting them. The wireless daemon binds only to the first listed interface.
+- **Resolution:** Stopped configuring wireless interfaces through LuCI. Written and maintained `/etc/config/wireless` directly via the SSH terminal.
+
+## Case 8: Duplicate Virtual MAC Collisions & AP Startup Failures
+
+- **Challenge:** SSIDs showed an inactive status with the error: _"Wireless is not associated"_.
+- **Root Cause:** Virtual APs shared duplicate cloned MAC addresses. The mac80211 driver refuses to bring up multiple virtual access points with identical BSSIDs on the same physical radio transceiver.
+- **Resolution:** Removed all hardcoded `option macaddr` and `option bssid` entries from `/etc/config/wireless`, allowing the driver to derive sequential, non-conflicting virtual MAC addresses automatically.
+
+## Case 9: Radio Hardware Inversion & Physical Driver Stalls
+
+- **Challenge:** Wireless 5 GHz bands failed to broadcast or dropped down to 2.4 GHz frequencies.
+- **Root Cause:** Terminal diagnostics via `uci show wireless` showed that physical radio assignments were inverted relative to common assumptions:
+  - radio0 (`c000000.wifi`) is physically the **5 GHz transceiver**.
+  - radio1 (`c000000.wifi+1`) is physically the **2.4 GHz transceiver**.
+
+  Applying 2.4 GHz parameters (Channel 6, 20 MHz width) to radio0 caused driver initialization failures.
+- **Resolution:** Re-mapped radio0 to 5 GHz (HE80, Channel 44) and radio1 to 2.4 GHz (HE20, Channel 6) across the wireless configuration file.
+
+## Case 10: The Multi-Homed Offline DNS Resolution Trap
+
+- **Challenge:** During initial staging, configuring AdGuard Home while tethered to a working home Wi-Fi network caused all internet access on the setup computer to drop.
+- **Root Cause:** The computer was connected to two networks at once (working Wi-Fi and the offline Flint over Ethernet). Windows assigns physical Ethernet connections a lower route metric (higher priority) than Wi-Fi. With **Override DNS Settings for all Clients** enabled, Windows routed lookups to 192.168.8.1. Because the Flint had no active WAN connection, queries timed out, and Windows dropped connections instead of falling back to Wi-Fi DNS.
+- **Resolution:** Disconnected the PC from the secondary network during offline testing, or assigned static DNS servers on the test PC until the Flint established its live PPPoE uplink.
+
+**Note:** This is not exactly a big issue, I was setting up the router seperately while not being connected to the Internet (Huawei Router/Modem/Gateway), if you have already set up the internet, and is connected to it, this is not an issue.
+
+## Case 11: Institutional Edge Drops vs. DNS Timeouts
+
+- **Challenge:** A university portal (eservices.xmu.edu.my) returned ERR_CONNECTION_TIMED_OUT.
+- **Root Cause:** Diagnostics using `Test-NetConnection -ComputerName eservices.xmu.edu.my -Port 443` showed that DNS resolution succeeded (211.25.195.8), but the TCP handshake timed out (TcpTestSucceeded : False). The university's edge firewall dropped packets originating from external residential ISP subnets.
+- **Resolution:** Configured conditional upstream DNS routing in AdGuard Home (`[/xmu.edu.my/] 1.1.1.1`).
+
+**Note:** This is actually not a full fix, I am able to access the majority of the university sites, except for the finance eservices portal even after applying these changes, recommended to go to university's own private network or switch to cellular data.
+
+## Case 12: Post-Firmware Upgrade (v4.8.3) Wireless Disruption
+
+- **Challenge:** After updating firmware to release **v4.8.3** with the **Keep Settings** checkbox enabled, wireless networks stopped broadcasting entirely, even though wired Ethernet and PPPoE connections remained fully operational. Running `iwinfo` reported:
+
+  ```text
+  Tx-Power: 0 dBm | HT Mode: NOHT | Access Point: Only Guests displayed
+  ```
+
+- **Root Cause:** The firmware upgrade's post-install migration script scanned the custom wireless configuration and injected internal defaults into `/etc/config/wireless`:
+  1. It added static interface names to all definitions: `option ifname 'wlan1'` on all 5 GHz sections, and `option ifname 'wlan0'` on all 2.4 GHz sections. Multiple virtual access points cannot share the same interface name; each subsequent network overwrote the preceding one in memory, leaving only the last parsed network (Guests) initialized.
+  2. It injected duplicate static MAC addresses (`option macaddr`), random BSSID flags (`option random_bssid '1'`), and conflicting legacy flags (`hwmode '11a'`, `hwmode '11g'`, duplicate `noscan`).
+  3. These conflicting directives caused hostapd to stall during transceiver initialization, resulting in unpowered radios (Tx-Power: 0 dBm) and disabled 802.11ax high throughput (HT Mode: NOHT).
+- **Resolution:** Connected via SSH and overwrote `/etc/config/wireless` with a clean configuration block free of manual `ifname`, `macaddr`, or legacy mode parameters. After executing `uci commit wireless && wifi reload`, the driver automatically generated seven non-conflicting virtual adapters (wlan0, wlan0-1, wlan0-2, wlan0-3, wlan1, etc.), restored normal transmit power, and resumed broadcasting across all SSIDs.
+
+**Note:** This is really just me being stupid, not really a big issue, if you come across this issue, you can run `iwinfo` when you ssh into the router.

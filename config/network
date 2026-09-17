@@ -1,0 +1,77 @@
+# /etc/config/network — OpenWrt (GL.iNet Flint / GL-AX1800)
+# Multi-VLAN segmentation via br-lan with 802.1Q bridge VLAN filtering.
+# Uplink: TIME Fiber Malaysia — PPPoE over VLAN 499 (Huawei HG8145X6-10 in bridge mode).
+# Physical ports (AX1800): eth0 = WAN, eth1–eth4 = LAN (all 1 Gbps).
+#
+# Deploy: copy to /etc/config/network, replace placeholder credentials, then:
+#   uci commit network && reload_config
+
+config device
+	option name 'br-lan'
+	option type 'bridge'
+	list ports 'eth1'
+	list ports 'eth2'
+	list ports 'eth3'
+	list ports 'eth4'
+
+# --- 802.1Q Bridge VLAN Filtering ---
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '1'
+	list ports 'eth1:u*'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '20'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '30'
+	list ports 'eth2:u*'
+	list ports 'eth3:u*'
+	list ports 'eth4:u*'
+
+config bridge-vlan
+	option device 'br-lan'
+	option vlan '40'
+
+# --- Logical Layer 3 Interfaces ---
+config interface 'lan'
+	option device 'br-lan.1'
+	option proto 'static'
+	option ipaddr '192.168.8.1'
+	option netmask '255.255.255.0'
+
+config interface 'iot'
+	option device 'br-lan.20'
+	option proto 'static'
+	option ipaddr '192.168.20.1'
+	option netmask '255.255.255.0'
+
+config interface 'housemates'
+	option device 'br-lan.30'
+	option proto 'static'
+	option ipaddr '192.168.30.1'
+	option netmask '255.255.255.0'
+
+config interface 'vlan_guest'
+	option device 'br-lan.40'
+	option proto 'static'
+	option ipaddr '192.168.40.1'
+	option netmask '255.255.255.0'
+
+# --- Out-of-Band Modem Access ---
+config interface 'modem'
+	option device 'eth0'
+	option proto 'static'
+	option ipaddr '192.168.100.2'
+	option netmask '255.255.255.0'
+
+# --- WAN PPPoE Uplink ---
+# Replace YOUR_TIME_PPPOE_USER / YOUR_TIME_PPPOE_PASSWORD with your ISP credentials.
+config interface 'wan'
+	option device 'eth0'
+	option proto 'pppoe'
+	option username 'YOUR_TIME_PPPOE_USER'
+	option password 'YOUR_TIME_PPPOE_PASSWORD'
+	option ipv6 'auto'
