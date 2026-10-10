@@ -91,3 +91,25 @@ Some issues that occured while implementing this design in real world applicatio
 - **Resolution:** Connected via SSH and overwrote `/etc/config/wireless` with a clean configuration block free of manual `ifname`, `macaddr`, or legacy mode parameters. After executing `uci commit wireless && wifi reload`, the driver automatically generated seven non-conflicting virtual adapters (wlan0, wlan0-1, wlan0-2, wlan0-3, wlan1, etc.), restored normal transmit power, and resumed broadcasting across all SSIDs.
 
 **Note:** This is really just me being stupid, not really a big issue, if you come across this issue, you can run `iwinfo` when you ssh into the router.
+
+## Case 13: Connectivity Issues Regarding Old Phones
+
+- **Challenge:** Some older phones have trouble connecting to WPA3 and this may extend to networks where security is set to WPA2/WPA3 where the WiFi may show no bar connectivity or direct disconnect.
+
+- **Resolution:** Change the specific VLAN network where the user connects with their old model phone to WPA2-PSK only. No need to change the others.
+
+## Case 14: Intermittent Connectivity Issues During Gaming
+
+- **Challenge:** When connected to the WiFi (any access points), mid game it would disconnect.
+
+- **Root Cause:** User's laptop's had to pass through multiple walls to establish a connection to the access point, this cause the laptop to initially connect to the 5 GHz band of the network, then after the signal strength deteriorated and dropped below 60% it self disconnected and rejoined the 2.4 GHz band, but intermittently it will try to reestablish connection to the 5 GHz band during gameplay which causes packets to be dropped as the disconnect occured beyond 250ms in ping tests to the gateway address.
+
+- **Resolution:** Initially ran a traceroute to see whether connectivity issue stemmed from local or ISP issue, traceroute showed a healthy connectivity with no issues between hops, then used
+
+```powershell
+netsh wlan show interfaces
+```
+
+discovered that the wireless connection was unusually connected to the 2.4 GHz band instead of the 5.0 GHz band, also noticed that the signal strength for 2.4 GHz is very weak (57%), concluded that the issue was the physical wall.
+
+Made some setting changes in **Device Manager -> Network Adapters -> Wireless Card (Any Model) -> Properties -> Advanced**, Set "Preferred Band" to 5 GHz, Roaming Aggresiveness to 1, Transmit to 5, and disabled power saving (MIMO). Also recommended that user connect using ethernet cable for stability.
