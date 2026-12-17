@@ -101,7 +101,6 @@ docs/
   verification.md                        Security audit, bench tests & backup/recovery protocol
 ```
 
-*(Note: Personal SSIDs, MAC addresses, credentials, and host-specific configs are stored in a local `.gitignore`d `private/` directory and are never committed to this public repository.)*
 
 ---
 
