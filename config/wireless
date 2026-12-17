@@ -1,4 +1,4 @@
-# /etc/config/wireless — OpenWrt (GL.iNet Flint / GL-AX1800)
+# /etc/config/wireless — OpenWrt 23.05 (GL.iNet Flint / GL-AX1800)
 # Qualcomm ath11k driver stack (surfaced via mac80211-style UCI on GL.iNet firmware).
 # radio0 = 5 GHz, radio1 = 2.4 GHz.
 #
@@ -13,8 +13,8 @@
 # Deploy: copy to /etc/config/wireless, replace passphrase placeholders, then:
 #   uci commit wireless && wifi reload
 #
-# Passphrases below are PLACEHOLDERS — the real values were stripped before
-# publishing this repo. Replace YOUR_*_WIFI_PASSPHRASE with your own.
+# SSIDs and passphrases below are PLACEHOLDERS — real values are excluded from
+# the public repository. Replace YOUR_*_WIFI_PASSPHRASE with your own.
 
 config wifi-device 'radio0'
 	option type 'mac80211'
@@ -36,7 +36,7 @@ config wifi-device 'radio1'
 	option cell_density '0'
 	option disabled '0'
 
-# --- 1. Admin Network: Admin (VLAN 1 / lan) ---
+# --- 1. Admin Network: Admin (VLAN 10 / lan -> br-lan.10) ---
 config wifi-iface 'priv_5g'
 	option device 'radio0'
 	option mode 'ap'

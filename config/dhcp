@@ -1,6 +1,12 @@
-# /etc/config/dhcp — OpenWrt
-# Per-VLAN DHCP servers. Each tenant VLAN gets its own lease pool.
-# Deploy: copy to /etc/config/dhcp, then: uci commit dhcp
+# /etc/config/dhcp — OpenWrt 23.05
+# Per-VLAN DHCP servers. Dynamic leases start at .100 (limit 150 -> .100-.249),
+# leaving .1-.99 safely reserved for static infrastructure:
+#   .1 = GL.iNet Flint Gateway & AdGuard Home
+#   .X = Huawei S5700-28P-LI-AC Management SVI (Vlanif10, chosen from .2-.99)
+#   .Y = Homelab Server (Admin VLAN 10, chosen from .2-.99)
+#   .Z = Admin Staging Workstation (chosen from .2-.99)
+#
+# Deploy: copy to /etc/config/dhcp, then: uci commit dhcp && /etc/init.d/dnsmasq restart
 
 config dhcp 'lan'
 	option interface 'lan'

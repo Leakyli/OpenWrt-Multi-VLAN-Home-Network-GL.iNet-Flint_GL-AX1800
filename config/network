@@ -1,43 +1,70 @@
-# /etc/config/network — OpenWrt (GL.iNet Flint / GL-AX1800)
-# Multi-VLAN segmentation via br-lan with 802.1Q bridge VLAN filtering.
+# /etc/config/network — OpenWrt 23.05 (GL.iNet Flint / GL-AX1800, Firmware v4.8.x)
+# Phase 2 Homelab Upgrade: 802.1Q trunk to Huawei S5700-28P-LI-AC, Admin VLAN 10,
+# Native VLAN XX (unrouted), Parked Ports VLAN XXX (unrouted).
 # Uplink: TIME Fiber Malaysia — PPPoE over VLAN 499 (Huawei HG8145X6-10 in bridge mode).
-# Physical ports (AX1800): eth0 = WAN, eth1–eth4 = LAN (all 1 Gbps).
+# Physical ports (illustrative — replace ethX/ethY/ethZ with your chosen ports):
+#   eth0 = WAN (PPPoE) + OOB modem alias (192.168.100.2/24)
+#   eth1 = 802.1Q trunk to Huawei trunk port (tagged 10, 30; native PVID XX)
+#   ethY, ethZ = Parked / unused LAN ports (untagged PVID XXX, local '0')
+#   ethX = Admin rescue port (untagged PVID 10)
 #
-# Deploy: copy to /etc/config/network, replace placeholder credentials, then:
-#   uci commit network && reload_config
+# REDACTION NOTE:
+#   - Replace XX with any unused native VLAN ID != 1 (e.g., an unrouted L2 ID).
+#   - Replace XXX with a distinct unused parking VLAN ID != XX and != 1.
+#   - Replace ethX / ethY / ethZ with your actual physical LAN port names (e.g. LAN2-LAN4).
+#
+# WARNING FOR LIVE GL.iNet FIRMWARE:
+#   Do NOT overwrite a stock GL.iNet /etc/config/network file wholesale; GL.iNet
+#   stores factory switch0, MAC, and VPN policy-routing rules in this file.
+#   Use the targeted `uci` commands in docs/network-architecture.md instead.
 
 config device
 	option name 'br-lan'
 	option type 'bridge'
+	option vlan_filtering '1'
 	list ports 'eth1'
-	list ports 'eth2'
-	list ports 'eth3'
-	list ports 'eth4'
+	list ports 'ethY'  # Redacted: unused LAN port 1
+	list ports 'ethZ'  # Redacted: unused LAN port 2
+	list ports 'ethX'  # Redacted: physical Admin rescue port
 
 # --- 802.1Q Bridge VLAN Filtering ---
-config bridge-vlan
+config bridge-vlan 'vlan10'
 	option device 'br-lan'
-	option vlan '1'
-	list ports 'eth1:u*'
+	option vlan '10'
+	list ports 'eth1:t'
+	list ports 'ethX:u*'  # Redacted: untagged Admin rescue port
 
-config bridge-vlan
+config bridge-vlan 'vlan20'
 	option device 'br-lan'
 	option vlan '20'
 
-config bridge-vlan
+config bridge-vlan 'vlan30'
 	option device 'br-lan'
 	option vlan '30'
-	list ports 'eth2:u*'
-	list ports 'eth3:u*'
-	list ports 'eth4:u*'
+	list ports 'eth1:t'
 
-config bridge-vlan
+config bridge-vlan 'vlan40'
 	option device 'br-lan'
 	option vlan '40'
 
+# Redacted Native VLAN (XX): choose any unused VLAN ID != 1 (unrouted, L2 only)
+config bridge-vlan 'vlanXX'
+	option device 'br-lan'
+	option vlan 'XX'
+	option local '0'
+	list ports 'eth1:u*'
+
+# Redacted Parking VLAN (XXX): distinct unused VLAN ID != XX and != 1 (unrouted, L2 only)
+config bridge-vlan 'vlanXXX'
+	option device 'br-lan'
+	option vlan 'XXX'
+	option local '0'
+	list ports 'ethY:u*'
+	list ports 'ethZ:u*'
+
 # --- Logical Layer 3 Interfaces ---
 config interface 'lan'
-	option device 'br-lan.1'
+	option device 'br-lan.10'
 	option proto 'static'
 	option ipaddr '192.168.8.1'
 	option netmask '255.255.255.0'
@@ -74,4 +101,4 @@ config interface 'wan'
 	option proto 'pppoe'
 	option username 'YOUR_TIME_PPPOE_USER'
 	option password 'YOUR_TIME_PPPOE_PASSWORD'
-	option ipv6 'auto'
+	option ipv6 '0'

@@ -1,16 +1,17 @@
-# /etc/config/firewall — OpenWrt
-# Three-policy isolation:
+# /etc/config/firewall — OpenWrt 23.05 (fw4 / nftables)
+# Isolation policies:
 #   1) Untrusted zones (iot_zone, housemates, guest_zone) route outward to wan,
-#      but cannot forward into other local zones.
-#   2) Untrusted zones accept DHCP (67) and DNS (53) input, but router
-#      administrative services (80, 443, 8080, 22) are dropped.
-#   3) Huawei modem management plane (192.168.100.1) is NAT-masqueraded and
-#      accepts forwarded traffic only from lan.
+#      but cannot forward into other local zones or Admin VLAN 10 (including
+#      the Huawei S5700 SVI at 192.168.8.X and Homelab Server at 192.168.8.Y).
+#   2) Untrusted zones accept DHCP (67) and DNS (53) input, while router
+#      administrative services (80, 443, 8080, 3000 [AdGuard], 22) are dropped.
+#   3) Admin zone (lan) has one-way forwarding to untrusted zones and exclusive
+#      access to the NAT-masqueraded Huawei ONT management plane (192.168.100.1).
 #
-# Deploy: copy to /etc/config/firewall, then:
-#   /etc/init.d/firewall restart
-# Note: netfilter chain names are limited to 11 characters (hence 'housemates',
-# not 'housemates_zone'), and LuCI's port parser needs space-delimited entries.
+# Deploy: apply targeted uci changes or reload via:
+#   /etc/init.d/firewall reload
+# Note: keep custom zone names <= 11 characters (hence 'housemates', not
+# 'housemates_zone'), and space-delimit port lists ('80 443 8080 3000 22').
 
 # ==========================================
 # ZONE DEFINITIONS
@@ -24,7 +25,7 @@ config zone
 
 config zone
 	option name 'wan'
-	option input 'REJECT'
+	option input 'DROP'
 	option output 'ACCEPT'
 	option forward 'REJECT'
 	option masq '1'
@@ -69,6 +70,19 @@ config forwarding
 	option src 'lan'
 	option dest 'wan'
 
+# One-way Admin access into untrusted VLANs for management/diagnostics
+config forwarding
+	option src 'lan'
+	option dest 'iot_zone'
+
+config forwarding
+	option src 'lan'
+	option dest 'housemates'
+
+config forwarding
+	option src 'lan'
+	option dest 'guest_zone'
+
 config forwarding
 	option src 'iot_zone'
 	option dest 'wan'
@@ -81,7 +95,7 @@ config forwarding
 	option src 'guest_zone'
 	option dest 'wan'
 
-# Allow VLAN 1 (admin) exclusively to access the Huawei modem
+# Allow VLAN 10 (Admin) exclusively to access the Huawei ONT OOB plane
 config forwarding
 	option src 'lan'
 	option dest 'modem'
@@ -90,22 +104,22 @@ config forwarding
 # ADMINISTRATIVE ACCESS BLOCK RULES
 # ==========================================
 config rule
-	option name 'Drop-IoT-to-Admin'
+	option name 'Block-Admin-IoT'
 	option src 'iot_zone'
-	option dest_port '80 443 8080 22'
+	option dest_port '80 443 8080 3000 22'
 	option proto 'tcp udp'
 	option target 'DROP'
 
 config rule
-	option name 'Drop-Housemates-to-Admin'
+	option name 'Block-Admin-Housemates'
 	option src 'housemates'
-	option dest_port '80 443 8080 22'
+	option dest_port '80 443 8080 3000 22'
 	option proto 'tcp udp'
 	option target 'DROP'
 
 config rule
-	option name 'Drop-Guests-to-Admin'
+	option name 'Block-Admin-Guest'
 	option src 'guest_zone'
-	option dest_port '80 443 8080 22'
+	option dest_port '80 443 8080 3000 22'
 	option proto 'tcp udp'
 	option target 'DROP'

@@ -1,436 +1,170 @@
 # Network Architecture & Deployment Documentation
 
-**Target Environment:** Isolated Multi-VLAN Network on GL.iNet Flint (GL-AX1800) with Upstream TIME Fiber Malaysia (Huawei HG8145X6-10 Bridge Mode)
+**Target Environment:** Phase 2 Homelab Multi-VLAN Architecture — GL.iNet Flint (`GL-AX1800`, Firmware `v4.8.x` / `OpenWrt 23.05-SNAPSHOT`) + Huawei `S5700-28P-LI-AC` (`VRP V200R001`, legacy L2 build) + Upstream TIME Fiber Malaysia (`Huawei HG8145X6-10` Bridge Mode)
+
+A printable minimalist black-and-white version of this guide is available at [homelab-upgrade-architecture.pdf](homelab-upgrade-architecture.pdf).
+
+> **OPSEC & Redaction Notice:** To avoid exposing reconnaissance details in a public repository, `XX` represents an unrouted Native VLAN ID (`!= 1`), `XXX` represents a distinct Parking VLAN ID (`!= XX` and `!= 1`), `192.168.8.X/.Y/.Z` represent static Admin IPs chosen inside `.2–.99`, and `ethX`/`ethY`/`ethZ` represent illustrative physical LAN ports (`eth1` is shown as the reference trunk). Replace all placeholders with your chosen values when deploying.
+
+---
 
 ## 1. Hardware Specifications & Environmental Context
 
-This infrastructure deploys an enterprise-grade, isolated multi-VLAN architecture that isolates private systems, smart home hardware, housemates, and temporary guests on dedicated broadcast domains while terminating the fiber internet stream directly on customer hardware.
+This infrastructure separates Layer 3 routing/firewalling/wireless on the GL.iNet Flint from wired Layer 2 distribution on a managed Huawei S5700-28P-LI-AC Gigabit switch connected via a pruned 802.1Q trunk.
 
-### Hardware & Platform Specifications
+- **Core Router:** GL.iNet Flint (`GL-AX1800`)
+  - **SoC / RAM / Flash:** Qualcomm IPQ6000 (Quad-Core ARM Cortex-A53 @ 1.2 GHz), 512 MB DDR3L RAM, 128 MB NAND Flash
+  - **Operating System:** GL.iNet `v4.8.x` (`OpenWrt 23.05-SNAPSHOT`, `Linux 5.x`, `netifd` + `bridge-vlan` filtering + `fw4`/nftables)
+  - **Physical Ports (Illustrative Reference):**
+    - `eth0`: 1.0 Gbps WAN (`pppoe-wan`) + OOB `modem` alias (`192.168.100.2/24`)
+    - `eth1`: 1.0 Gbps **802.1Q Trunk** to Huawei trunk port (tagged VLANs `10, 30`; native PVID `XX`)
+    - `ethY`, `ethZ`: Parked / unused LAN ports (untagged VLAN `XXX`, `local '0'`)
+    - `ethX`: **Admin Rescue Port** (untagged VLAN `10`)
+  - **Wireless Radios (`ath11k`):** `radio0` (5 GHz, HE80, ch 44) and `radio1` (2.4 GHz, HE20, ch 6)
+- **Distribution Switch:** Huawei `S5700-28P-LI-AC`
+  - **Software:** `VRP V200R001 (legacy L2 build)`
+  - **Interfaces:** 24× 1G RJ45 (`GE0/0/1–24`) + 4× 1G SFP (`GE0/0/25–28`)
+  - **Hardware Spec Note:** `S5700-LI` on `V200R001` enforces a 1-`Vlanif` limit; default `Vlanif1` must be deleted (`undo interface Vlanif 1`) before creating `Vlanif10`.
+- **Upstream Modem/ONT:** Huawei `HG8145X6-10` (GPON Bridge Mode, VLAN `499` passthrough on `LAN1`, OOB IP `192.168.100.1/24`)
 
-- **Core Router:** GL.iNet Flint (GL-AX1800)
-  - **SoC:** Qualcomm IPQ6000 (Quad-Core ARM Cortex-A53 @ 1.2 GHz + 1.5 GHz NPU)
-  - **Memory & Storage:** 512 MB DDR3L RAM, 128 MB NAND Flash
-  - **Physical Network Ports:**
-    - eth0: 1.0 Gbps RJ45 (Dedicated WAN)
-    - eth1, eth2, eth3, eth4: 1.0 Gbps RJ45 (LAN 1 through LAN 4)
-  - **Wireless Transceivers (Physical SoC Paths):**
-    - radio0 (`platform/soc/c000000.wifi`): 5 GHz 802.11ax/ac/n 2x2 (HE80)
-    - radio1 (`platform/soc/c000000.wifi+1`): 2.4 GHz 802.11ax/b/g/n 2x2 (HE20/HE40)
-  - **Operating System:** OpenWrt (Proprietary GL.iNet Kernel/Overlay v4.x, Qualcomm ath11k wireless driver stack)
-- **Upstream Modem/ONT:** Huawei HG8145X6-10 (GPON Terminal, TIME Fiber Malaysia)
-- **Uplink Standard:** PPPoE over 802.1Q VLAN ID 499
+---
 
 ## 2. Network Topology & Addressing Matrix
 
-```text
-┌─────────────────────────────────┐
-│   Huawei HG8145X6-10 (Bridge)   │
-│   VLAN 499 Passthrough on LAN 1 │
-└─────────────────────────────────┘
-              │
-      (Cat6 Patch to eth0 / WAN)
-              ▼
-┌─────────────────────────────────┐
-│  GL.iNet Flint (GL-AX1800)      │
-│  802.1Q Filtered Switch (br-lan)│
-└─────────────────────────────────┘
-              │
-    ┌─────────┼──────────┬─────────┐
-    ▼         ▼          ▼         ▼
-┌────────┐ ┌────────┐ ┌────────┐ ┌────────┐
-│VLAN 1  │ │VLAN 20 │ │VLAN 30 │ │VLAN 40 │
-│lan     │ │iot     │ │house   │ │guest   │
-└────────┘ └────────┘ └────────┘ └────────┘
-```
+![Homelab Upgrade Topology](../diagrams/homelab-upgrade-topology.png)
 
-| VLAN ID | Interface Name | Subnet / CIDR | Assigned Physical Ports | Broadcast SSID (Band) | Security Policy & Routing |
+| VLAN ID | Name / Interface | Subnet / CIDR | Switch & Router Ports | Wireless SSID (Band) | Security Policy & Routing |
 |---|---|---|---|---|---|
-| **1** | lan | 192.168.8.1/24 | eth1 (1G LAN) | Admin (2.4 GHz + 5 GHz) | Full Administrative Access (LuCI, SSH, GL GUI); Unrestricted WAN; Access to Modem |
-| **20** | iot | 192.168.20.1/24 | None (Wi-Fi Dedicated) | IoT (2.4 GHz Only) | WAN Only; Inter-VLAN Blocked; Router Admin Ports Dropped; Client Isolation Optional |
-| **30** | housemates | 192.168.30.1/24 | eth2, eth3, eth4 | Housemates (2.4 GHz + 5 GHz) | WAN Only; Inter-VLAN Blocked; Router Admin Ports Dropped; Ad-Block Filtering Bypassed |
-| **40** | vlan_guest | 192.168.40.1/24 | None (Wi-Fi Dedicated) | Guests (2.4 GHz + 5 GHz) | WAN Only; Inter-VLAN Blocked; Router Admin Ports Dropped; Strict BSSID Client Isolation |
-| **N/A** | modem | 192.168.100.2/24 | eth0 (Alias on WAN) | N/A | Out-of-band management link to Huawei gateway; Accessible strictly from VLAN 1 |
+| **10** *(was 1)* | `ADMIN` / `lan` (`br-lan.10`) | `192.168.8.1/24` | **Huawei:** `GE0/0/1` (Admin PC), `GE0/0/2` (Server `.Y`), `Vlanif10` (`.X`), `GE0/0/24` trunk<br>**Flint:** `eth1:t`, `ethX:u*` rescue | `Admin` (2.4 + 5 GHz) | Full Admin access (LuCI, SSH, Switch SVI, Server), OOB modem, WAN, one-way access to untrusted zones |
+| **20** | `IOT` / `iot` (`br-lan.20`) | `192.168.20.1/24` | Not on trunk | `IoT` (2.4 GHz only) | WAN only; inter-VLAN rejected; admin ports (`22/80/443/3000/8080`) dropped |
+| **30** | `HOUSEMATES` / `housemates` (`br-lan.30`) | `192.168.30.1/24` | **Huawei:** `GE0/0/3–5` (3 wired ports), `GE0/0/24` trunk<br>**Flint:** `eth1:t` | `Housemates` (2.4 + 5 GHz) | WAN only; inter-VLAN rejected; admin ports (`22/80/443/3000/8080`) dropped |
+| **40** | `GUEST` / `vlan_guest` (`br-lan.40`) | `192.168.40.1/24` | Not on trunk | `Guests` (2.4 + 5 GHz, `isolate=1`) | WAN only; strict BSSID client isolation; inter-VLAN & admin ports dropped |
+| **`XX`** | `NATIVE_UNUSED` | None (`local '0'`) | Flint `eth1:u*` ↔ Huawei `GE0/0/24` PVID `XX` | None | Unrouted trunk native VLAN (`!= 1`); prevents untagged VLAN-1 hopping |
+| **`XXX`** | `PARKING` | None (`local '0'`) | **Huawei:** `GE0/0/6–23`, `GE0/0/25–28` (`shutdown`)<br>**Flint:** `ethY:u*`, `ethZ:u*` | None | Blackhole VLAN (`!= XX` and `!= 1`) for unused ports; never allowed on trunk |
+| **—** | `modem` | `192.168.100.2/24` | Flint `eth0` alias | None | OOB management access to `192.168.100.1`; reachable only from VLAN `10` |
+
+### Static IP Plan in Admin VLAN `10` (`192.168.8.0/24`)
+
+Dynamic DHCP (`dnsmasq`) starts at `.100` (`192.168.8.100–.249`), leaving `.1–.99` free for static infrastructure:
+
+| IP Address | Host / Interface | Role |
+|---|---|---|
+| `192.168.8.1` | GL.iNet Flint (`br-lan.10`) | Default Gateway, `fw4`, AdGuard Home (`:53` / `:3000`) |
+| `192.168.8.X` | Huawei S5700-28P-LI-AC (`Vlanif10`) | Managed Switch SSH (`STelnet`, static IP in `.2–.99`) |
+| `192.168.8.Y` | Homelab Server (`GE0/0/2`) | Reserved static IP inside Admin VLAN `10` (`.2–.99`) |
+| `192.168.8.Z` | Admin Staging Workstation | Reserved static IP for offline switch/router maintenance (`.2–.99`) |
+| `192.168.8.100–249` | `dnsmasq` DHCP Pool | Dynamic Admin wired (`GE0/0/1`) and Wi-Fi leases |
+
+---
 
 ## 3. Upstream ONT Configuration (Huawei HG8145X6-10)
 
-The ISP gateway must be switched from a routing NAT gateway to a transparent Layer 2 bridging device.
+1. Retrieve your ISP PPPoE username and password (via ISP self-care portal).
+2. Convert the `2_INTERNET_R_VID_499` profile from `Route WAN` to `Bridge WAN` (`IP_Bridged`, VLAN `499`, `802.1p: 0`, bound strictly to `LAN1` so `LAN2–LAN4` stay available for local OOB diagnostics).
+3. Disable the ONT's 2.4 GHz and 5 GHz Wi-Fi radios.
+4. Connect Cat6 from ONT `LAN1` → Flint `eth0` (WAN).
 
-1. **(Try to) Extract Hidden PPPoE Credentials**
-   - Navigate a browser to <http://192.168.100.1> and authenticate.
-   - Go to WAN > 2_INTERNET_R_VID_499.
-   - Right-click the masked password field, select Inspect Element, and change `type="password"` to `type="text"`. Document the revealed username and password.
-   - On some browsers, this may or may not work. In the end, I recommend to just go to whichever ISP's website and try to directly request for your PPPoE's credential. Usually they will provide.
-2. **Convert Profile to Bridge WAN**
-   - Set Encapsulation Mode: IPoE or PPPoE as dictated by profile, changing the operational Mode from Route WAN to Bridge WAN.
-   - Set Bridge Type: IP_Bridged.
-   - Check Enable VLAN and confirm VLAN ID: 499. (Check your ISP's VLAN ID)
-   - Set 802.1p Policy: Use the specified value with 802.1p: 0.
-   - Under Binding Options, check LAN1 only. Ensure LAN2, LAN3, and LAN4 remain unchecked to allow out-of-band diagnostic access.
-   - Click Apply.
-3. **Deactivate Wireless Radios**
-   - Navigate to WLAN and uncheck Enable 2.4 GHz internal radio and Enable 5 GHz internal radio to eliminate RF pollution.
-4. **Physical Interconnect**
-   - Run a Cat6 patch cable from Huawei LAN1 to Flint WAN (eth0).
+---
 
-## 4. Bridge & 802.1Q Switch Core Configuration
+## 4. Huawei S5700-28P-LI-AC (`VRP V200R001`) Setup
 
-OpenWrt handles VLAN segmentation using a unified switch bridge device (`br-lan`) with 802.1Q filtering. Physical switch ports are partitioned at Layer 2 directly within `/etc/config/network`.
+Configure and bench-test the switch via serial console (`9600 8N1`) **before** modifying the Flint. The complete reference script is in [config/huawei-s5700.cfg](../config/huawei-s5700.cfg). Key design choices:
 
-### Production Network Configuration (`/etc/config/network`)
+- **1-`Vlanif` Limit (`V200R001`):** Run `undo interface Vlanif 1` before creating `interface Vlanif 10` (`192.168.8.X/24`).
+- **SSH (`STelnet`) & AAA Hardening:**
+  - Generate a 2048-bit RSA key pair (`rsa local-key-pair create`).
+  - Use `password cipher` (not `irreversible-cipher`, which requires V200R005+) and set `service-type ssh terminal` so `console 0` AAA remains accessible.
+  - Enable `stelnet server enable`, disable SSHv1 compatibility (`undo ssh server compatible-ssh1x enable`), and disable Telnet/HTTP (`undo telnet server enable`, `undo http server enable`).
+- **Pruned Trunk (`GE0/0/24`):** `port link-type trunk`, `port trunk pvid vlan XX` (redacted unused ID `!= 1`), `undo port trunk allow-pass vlan 1`, `port trunk allow-pass vlan 10 30`.
+- **Edge & Unused Ports:** `GE0/0/1–2` in VLAN `10`, `GE0/0/3–5` in VLAN `30` with `stp edged-port enable` and global `stp bpdu-protection`. Ports `GE0/0/6–23` and `GE0/0/25–28` are placed in VLAN `XXX` (distinct unused ID `!= XX` and `!= 1`) and `shutdown`.
 
-```uci
-config device
-	option name 'br-lan'
-	option type 'bridge'
-	list ports 'eth1'
-	list ports 'eth2'
-	list ports 'eth3'
-	list ports 'eth4'
+### Modern OpenSSH Client Workaround for Legacy `VRP V200R001`
 
-# --- 802.1Q Bridge VLAN Filtering ---
-config bridge-vlan
-	option device 'br-lan'
-	option vlan '1'
-	list ports 'eth1:u*'
+Legacy `VRP V200R001` builds use older SSHv2 KEX/host-key/cipher/MAC algorithms disabled by default in modern OpenSSH. Add this scoped block to `~/.ssh/config` (inspect `ssh -vv` against your switch to keep only the algorithms your client/switch require):
 
-config bridge-vlan
-	option device 'br-lan'
-	option vlan '20'
-
-config bridge-vlan
-	option device 'br-lan'
-	option vlan '30'
-	list ports 'eth2:u*'
-	list ports 'eth3:u*'
-	list ports 'eth4:u*'
-
-config bridge-vlan
-	option device 'br-lan'
-	option vlan '40'
-
-# --- Logical Layer 3 Interfaces ---
-config interface 'lan'
-	option device 'br-lan.1'
-	option proto 'static'
-	option ipaddr '192.168.8.1'
-	option netmask '255.255.255.0'
-
-config interface 'iot'
-	option device 'br-lan.20'
-	option proto 'static'
-	option ipaddr '192.168.20.1'
-	option netmask '255.255.255.0'
-
-config interface 'housemates'
-	option device 'br-lan.30'
-	option proto 'static'
-	option ipaddr '192.168.30.1'
-	option netmask '255.255.255.0'
-
-config interface 'vlan_guest'
-	option device 'br-lan.40'
-	option proto 'static'
-	option ipaddr '192.168.40.1'
-	option netmask '255.255.255.0'
-
-# --- Out-of-Band Modem Access ---
-config interface 'modem'
-	option device 'eth0'
-	option proto 'static'
-	option ipaddr '192.168.100.2'
-	option netmask '255.255.255.0'
-
-# --- WAN PPPoE Uplink ---
-config interface 'wan'
-	option device 'eth0'
-	option proto 'pppoe'
-	option username 'YOUR_TIME_PPPOE_USER'
-	option password 'YOUR_TIME_PPPOE_PASSWORD'
-	option ipv6 'auto'
+```sshconfig
+Host huawei-switch
+    HostName 192.168.8.X
+    User admin
+    KexAlgorithms +diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha1
+    HostKeyAlgorithms +ssh-rsa
+    PubkeyAcceptedAlgorithms +ssh-rsa
+    Ciphers +aes128-cbc,aes256-cbc
+    MACs +hmac-sha1
 ```
 
-> **Note:** Replace the PPPoE credential placeholders inside the file.
+---
 
-## 5. DHCP Infrastructure (`/etc/config/dhcp`)
+## 5. GL.iNet Flint (`OpenWrt 23.05`) Lockout-Safe CLI Procedure
 
-Each interface provides DHCP leasing, internal domain resolution, and dynamic lease allocation while blocking upstream lease confusion.
+> **Important:** On GL.iNet firmware `v4.8.x`, `/etc/config/network` also holds factory `switch0`, MAC, and GL.iNet VPN policy-routing rules. Do **not** overwrite the file wholesale — apply targeted `uci` commands instead (see [config/network](../config/network) for the clean bridge layout). Replace `XX`, `XXX`, `ethX`, `ethY`, `ethZ`, and `.Z` with your actual values.
 
-```uci
-config dhcp 'lan'
-	option interface 'lan'
-	option start '100'
-	option limit '150'
-	option leasetime '12h'
-	option dhcpv4 'server'
+1. **Connect via Admin Wi-Fi** (not `eth1`) with static IP `192.168.8.Z/24`, gateway `192.168.8.1`.
+2. **Back up & check index:**
+   ```sh
+   sysupgrade -b /tmp/pre-upgrade-backup.tar.gz
+   cp /etc/config/network /root/network.bak
+   uci show network | grep -E "(\.name='br-lan'|bridge-vlan|network\.lan)"
+   ```
+   *(Download off-router using `scp -O root@192.168.8.1:/tmp/pre-upgrade-backup.tar.gz .` — `-O` is required because Dropbear lacks `sftp-server`.)*
+3. **Arm 120-second BusyBox auto-rollback watchdog:**
+   ```sh
+   touch /tmp/net_rollback.armed
+   ( trap '' HUP; sleep 120; if [ -f /tmp/net_rollback.armed ]; then cp /root/network.bak /etc/config/network; /etc/init.d/network reload; wifi reload; rm -f /tmp/net_rollback.armed; fi ) </dev/null >/dev/null 2>&1 &
+   ```
+4. **Stage atomic UCI changes:**
+   ```sh
+   while uci -q delete network.@bridge-vlan[0]; do :; done
+   uci set network.@device[0].vlan_filtering='1'
 
-config dhcp 'iot'
-	option interface 'iot'
-	option start '100'
-	option limit '150'
-	option leasetime '12h'
-	option dhcpv4 'server'
+   uci set network.vlan10='bridge-vlan'
+   uci set network.vlan10.device='br-lan'
+   uci set network.vlan10.vlan='10'
+   uci add_list network.vlan10.ports='eth1:t'
+   uci add_list network.vlan10.ports='ethX:u*'  # Redacted: physical Admin rescue port
 
-config dhcp 'housemates'
-	option interface 'housemates'
-	option start '100'
-	option limit '150'
-	option leasetime '12h'
-	option dhcpv4 'server'
+   uci set network.vlan20='bridge-vlan'
+   uci set network.vlan20.device='br-lan'
+   uci set network.vlan20.vlan='20'
 
-config dhcp 'vlan_guest'
-	option interface 'vlan_guest'
-	option start '100'
-	option limit '150'
-	option leasetime '12h'
-	option dhcpv4 'server'
-```
+   uci set network.vlan30='bridge-vlan'
+   uci set network.vlan30.device='br-lan'
+   uci set network.vlan30.vlan='30'
+   uci add_list network.vlan30.ports='eth1:t'
 
-## 6. Firewall & Traffic Isolation Architecture (`/etc/config/firewall`)
+   uci set network.vlan40='bridge-vlan'
+   uci set network.vlan40.device='br-lan'
+   uci set network.vlan40.vlan='40'
 
-The security perimeter enforces three policies:
+   # Redacted Native VLAN (XX): choose any unused VLAN ID != 1
+   uci set network.vlanXX='bridge-vlan'
+   uci set network.vlanXX.device='br-lan'
+   uci set network.vlanXX.vlan='XX'
+   uci set network.vlanXX.local='0'
+   uci add_list network.vlanXX.ports='eth1:u*'
 
-1. Untrusted zones (`iot_zone`, `housemates`, `guest_zone`) can route outward to wan, but cannot forward into other local zones.
-2. Untrusted zones maintain input 'ACCEPT' to receive DHCP (port 67) and DNS (port 53), but are blocked from reaching router administrative services (80, 443, 8080, 22).
-3. The Huawei modem management plane (192.168.100.1) is isolated behind a NAT-masqueraded firewall zone that accepts forward traffic only from lan.
+   # Redacted Parking VLAN (XXX): distinct unused VLAN ID != XX and != 1
+   uci set network.vlanXXX='bridge-vlan'
+   uci set network.vlanXXX.device='br-lan'
+   uci set network.vlanXXX.vlan='XXX'
+   uci set network.vlanXXX.local='0'
+   uci add_list network.vlanXXX.ports='ethY:u*'
+   uci add_list network.vlanXXX.ports='ethZ:u*'
 
-```uci
-# ==========================================
-# ZONE DEFINITIONS
-# ==========================================
-config zone
-	option name 'lan'
-	option input 'ACCEPT'
-	option output 'ACCEPT'
-	option forward 'ACCEPT'
-	list network 'lan'
+   uci set network.lan.device='br-lan.10'
+   ```
+5. **Audit, commit, delta-reload & disarm:**
+   ```sh
+   uci changes network
+   uci commit network && /etc/init.d/network reload
+   # Once confirmed reachable over Admin Wi-Fi or ethX rescue:
+   rm -f /tmp/net_rollback.armed
+   ```
 
-config zone
-	option name 'wan'
-	option input 'REJECT'
-	option output 'ACCEPT'
-	option forward 'REJECT'
-	option masq '1'
-	option mtu_fix '1'
-	list network 'wan'
-	list network 'wan6'
+---
 
-config zone
-	option name 'iot_zone'
-	option input 'ACCEPT'
-	option output 'ACCEPT'
-	option forward 'REJECT'
-	list network 'iot'
+## 6. Firewall, DNS & Remote Access Behind CGNAT
 
-config zone
-	option name 'housemates'
-	option input 'ACCEPT'
-	option output 'ACCEPT'
-	option forward 'REJECT'
-	list network 'housemates'
-
-config zone
-	option name 'guest_zone'
-	option input 'ACCEPT'
-	option output 'ACCEPT'
-	option forward 'REJECT'
-	list network 'vlan_guest'
-
-config zone
-	option name 'modem'
-	option input 'REJECT'
-	option output 'ACCEPT'
-	option forward 'REJECT'
-	option masq '1'
-	option mtu_fix '1'
-	list network 'modem'
-
-# ==========================================
-# ZONE FORWARDING RULES
-# ==========================================
-config forwarding
-	option src 'lan'
-	option dest 'wan'
-
-config forwarding
-	option src 'iot_zone'
-	option dest 'wan'
-
-config forwarding
-	option src 'housemates'
-	option dest 'wan'
-
-config forwarding
-	option src 'guest_zone'
-	option dest 'wan'
-
-# Allow VLAN 1 (Admin) exclusively to access the Huawei Modem
-config forwarding
-	option src 'lan'
-	option dest 'modem'
-
-# ==========================================
-# ADMINISTRATIVE ACCESS BLOCK RULES
-# ==========================================
-config rule
-	option name 'Drop-IoT-to-Admin'
-	option src 'iot_zone'
-	option dest_port '80 443 8080 22'
-	option proto 'tcp udp'
-	option target 'DROP'
-
-config rule
-	option name 'Drop-Housemates-to-Admin'
-	option src 'housemates'
-	option dest_port '80 443 8080 22'
-	option proto 'tcp udp'
-	option target 'DROP'
-
-config rule
-	option name 'Drop-Guests-to-Admin'
-	option src 'guest_zone'
-	option dest_port '80 443 8080 22'
-	option proto 'tcp udp'
-	option target 'DROP'
-```
-
-## 7. Wireless Subsystem Architecture (`/etc/config/wireless`)
-
-The Qualcomm ath11k wireless driver (exposed through mac80211-style UCI configuration on GL.iNet firmware) dynamically generates and assigns physical Virtual Access Points (VAPs) and unique BSSIDs.
-
-Hardcoded interface parameters (`option ifname`) or static MAC parameters (`option macaddr`) must not be manually set in the configuration file, as doing so leads to configuration overwrites.
-
-### Validated Wireless Configuration
-
-```uci
-config wifi-device 'radio0'
-	option type 'mac80211'
-	option path 'platform/soc/c000000.wifi'
-	option band '5g'
-	option channel '44'
-	option htmode 'HE80'
-	option country 'MY'
-	option cell_density '0'
-	option disabled '0'
-
-config wifi-device 'radio1'
-	option type 'mac80211'
-	option path 'platform/soc/c000000.wifi+1'
-	option band '2g'
-	option channel '6'
-	option htmode 'HE20'
-	option country 'MY'
-	option cell_density '0'
-	option disabled '0'
-
-# --- 1. Admin Network: Admin (VLAN 1 / lan) ---
-config wifi-iface 'priv_5g'
-	option device 'radio0'
-	option mode 'ap'
-	option ssid 'Admin'
-	option network 'lan'
-	option encryption 'sae-mixed'
-	option key 'YOUR_PRIVATE_WIFI_PASSPHRASE'
-
-config wifi-iface 'priv_2g'
-	option device 'radio1'
-	option mode 'ap'
-	option ssid 'Admin'
-	option network 'lan'
-	option encryption 'sae-mixed'
-	option key 'YOUR_PRIVATE_WIFI_PASSPHRASE'
-
-# --- 2. IoT Network: IoT (VLAN 20 / iot - 2.4 GHz Only) ---
-config wifi-iface 'iot_2g'
-	option device 'radio1'
-	option mode 'ap'
-	option ssid 'IoT'
-	option network 'iot'
-	option encryption 'psk2'
-	option key 'YOUR_IOT_WIFI_PASSPHRASE'
-
-# --- 3. Housemates Network: Housemates (VLAN 30 / housemates) ---
-config wifi-iface 'hm_5g'
-	option device 'radio0'
-	option mode 'ap'
-	option ssid 'Housemates'
-	option network 'housemates'
-	option encryption 'sae-mixed'
-	option key 'YOUR_HOUSEMATES_WIFI_PASSPHRASE'
-
-config wifi-iface 'hm_2g'
-	option device 'radio1'
-	option mode 'ap'
-	option ssid 'Housemates'
-	option network 'housemates'
-	option encryption 'sae-mixed'
-	option key 'YOUR_HOUSEMATES_WIFI_PASSPHRASE'
-
-# --- 4. Guest Network: Guests (VLAN 40 / vlan_guest) ---
-config wifi-iface 'gst_5g'
-	option device 'radio0'
-	option mode 'ap'
-	option ssid 'Guests'
-	option network 'vlan_guest'
-	option isolate '1'
-	option encryption 'sae-mixed'
-	option key 'YOUR_GUEST_WIFI_PASSPHRASE'
-
-config wifi-iface 'gst_2g'
-	option device 'radio1'
-	option mode 'ap'
-	option ssid 'Guests'
-	option network 'vlan_guest'
-	option isolate '1'
-	option encryption 'sae-mixed'
-	option key 'YOUR_GUEST_WIFI_PASSPHRASE'
-```
-
-> **Note:** All Wi-Fi passphrases are placeholders.
-
-## 8. DNS Architecture & Content Filtering (AdGuard Home + Quad9)
-
-DNS queries are filtered through a multi-tier resolution process:
-
-```text
-[Local Client Query]
-        │
-        ▼
-[AdGuard Home on GL.iNet Flint (Port 3000 / Local Port 53)]
-        ├── Matches Ad/Tracker Blocklist ─────────────> [0.0.0.0 Drop]
-        ├── Matches Conditional Domain (*.xmu.edu.my) ──> Forward to Cloudflare (1.1.1.1)
-        └── Standard Clean Query ─────────────────────> Forward to Quad9 (DoT / DoH)
-```
-If you're a student like me, some university websites are blocked on quad 9, the solution is pretty simple, just forward to cloudflare or google dns servers. If even after applying these solutions and you are still unable to access the university websites, it might be due to them blocking access only to their private wifi networks. For some reason, using cellular data also works to access the unversity sites.
-
-### 1. AdGuard Home Core Configuration
-
-- Access interface via <http://192.168.8.1:3000>.
-- **Upstream DNS Servers:**
-  - `tls://dns.quad9.net`
-  - `https://dns.quad9.net/dns-query`
-  - `[/xmu.edu.my/] 1.1.1.1`
-  - `[/xmu.edu.my/] https://cloudflare-dns.com/dns-query`
-- **Bootstrap DNS Servers:**
-  - `9.9.9.9`
-  - `149.112.112.112`
-  - `2620:fe::fe`
-  - `2620:fe::9`
-- **Performance & Integrity Adjustments:**
-  - **Upstream Mode:** Parallel requests (queries all servers simultaneously to reduce latency).
-  - **DNSSEC:** Checked (validates cryptographic authority).
-  - **Optimistic Caching:** Enabled.
-  - **Cache Size:** 67108864 bytes (64 MB).
-  - **Private Reverse DNS Resolvers:** `127.0.0.1:53` (resolves internal hostnames through local dnsmasq).
-
-### 2. Housemate Subnet Ad-Blocking Exemption (Optional)
-
-This is optional because I personally think it is still better to have AdGuard blocklist applied over the entire network, since it mostly blocks ads and phishing links.
-
-To resolve issues where housemates cannot open affiliate tracking links or sponsored search results:
-
-1. Navigate to **Settings > Client settings > Add client**.
-2. **Name:** Housemates Subnet
-3. **Identifier:** 192.168.30.0/24
-4. Uncheck **Use global blocklists**.
-5. Save changes. This keeps Quad9 security intelligence active for that subnet while bypassing cosmetic element blocking.
+- **Firewall (`fw4` / [config/firewall](../config/firewall)):** Untrusted zones (`iot_zone`, `housemates`, `guest_zone`) have `input 'ACCEPT'` (DHCP/DNS), `forward 'REJECT'`, `-> wan` forwarding only, and `DROP` rules on TCP/UDP ports `80 443 8080 3000 22` (blocking LuCI, SSH, and the AdGuard Home UI). `lan` (VLAN `10`) has exclusive access to the `modem` zone (`192.168.100.1`).
+- **AdGuard Home (`192.168.8.1:53/:3000`):** Parallel requests to Quad9 (`tls://dns.quad9.net`, `https://dns.quad9.net/dns-query`) with conditional bypass (`[/example.edu/] 1.1.1.1`) and 64 MB optimistic caching.
+- **Remote Access Behind CGNAT (Tailscale):** Because TIME Fiber assigns a CGNAT PPPoE address (`100.64.0.0/10`), direct port forwarding does not work. Running Tailscale in a dedicated lightweight VM/LXC on the Homelab Server (`192.168.8.Y`) advertising `192.168.8.0/24` provides superior throughput, upstream patching, and scalability compared to running it on the Flint (`512 MB` RAM), while the Flint can optionally serve as a low-bandwidth out-of-band failover node.

@@ -12,3 +12,6 @@ desktop.ini
 
 # Editor swap / backup files
 *~
+
+# Private documentation, real configs, credentials & backups
+private/

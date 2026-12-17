@@ -12,7 +12,7 @@ Some issues that occured while implementing this design in real world applicatio
 
 - **Challenge:** Applying bridge changes in LuCI consistently triggered: _"Failed to confirm apply within 90s, waiting for rollback..."_, reverting configuration edits.
 - **Root Cause:** When OpenWrt restarts switch configurations on bridge VLAN filter commits, physical link negotiation drops for 2 to 4 seconds. Workstations set to automatic DHCP dump their IP lease and assign an APIPA address (169.254.x.x), preventing the browser from reaching 192.168.8.1 to confirm the commit.
-- **Resolution:** Manually assigned a static IPv4 address (192.168.8.50, subnet 255.255.255.0, gateway 192.168.8.1) to the management computer during staging, maintaining browser socket connectivity during switch reboots.
+- **Resolution:** Manually assigned a static IPv4 address (`192.168.8.Z` inside `.2–.99`, subnet `255.255.255.0`, gateway `192.168.8.1`) to the management computer during staging, maintaining browser socket connectivity during switch reboots.
 
 ## Case 3: Factory Interface and Software Bridge Collision
 
@@ -70,15 +70,15 @@ Some issues that occured while implementing this design in real world applicatio
 
 ## Case 11: Institutional Edge Drops vs. DNS Timeouts
 
-- **Challenge:** A university portal (eservices.xmu.edu.my) returned ERR_CONNECTION_TIMED_OUT.
-- **Root Cause:** Diagnostics using `Test-NetConnection -ComputerName eservices.xmu.edu.my -Port 443` showed that DNS resolution succeeded (211.25.195.8), but the TCP handshake timed out (TcpTestSucceeded : False). The university's edge firewall dropped packets originating from external residential ISP subnets.
-- **Resolution:** Configured conditional upstream DNS routing in AdGuard Home (`[/xmu.edu.my/] 1.1.1.1`).
+- **Challenge:** A university portal (`portal.example.edu`) returned ERR_CONNECTION_TIMED_OUT.
+- **Root Cause:** Diagnostics using `Test-NetConnection -ComputerName portal.example.edu -Port 443` showed that DNS resolution succeeded (`203.0.113.10`), but the TCP handshake timed out (`TcpTestSucceeded : False`). The university's edge firewall dropped packets originating from external residential ISP subnets.
+- **Resolution:** Configured conditional upstream DNS routing in AdGuard Home (`[/example.edu/] 1.1.1.1`).
 
 **Note:** This is actually not a full fix, I am able to access the majority of the university sites, except for the finance eservices portal even after applying these changes, recommended to go to university's own private network or switch to cellular data.
 
-## Case 12: Post-Firmware Upgrade (v4.8.3) Wireless Disruption
+## Case 12: Post-Firmware Upgrade (`v4.8.x`) Wireless Disruption
 
-- **Challenge:** After updating firmware to release **v4.8.3** with the **Keep Settings** checkbox enabled, wireless networks stopped broadcasting entirely, even though wired Ethernet and PPPoE connections remained fully operational. Running `iwinfo` reported:
+- **Challenge:** After updating firmware to release **v4.8.x** with the **Keep Settings** checkbox enabled, wireless networks stopped broadcasting entirely, even though wired Ethernet and PPPoE connections remained fully operational. Running `iwinfo` reported:
 
   ```text
   Tx-Power: 0 dBm | HT Mode: NOHT | Access Point: Only Guests displayed
@@ -113,3 +113,43 @@ netsh wlan show interfaces
 discovered that the wireless connection was unusually connected to the 2.4 GHz band instead of the 5.0 GHz band, also noticed that the signal strength for 2.4 GHz is very weak (57%), concluded that the issue was the physical wall.
 
 Made some setting changes in **Device Manager -> Network Adapters -> Wireless Card (Any Model) -> Properties -> Advanced**, Set "Preferred Band" to 5 GHz, Roaming Aggresiveness to 1, Transmit to 5, and disabled power saving (MIMO). Also recommended that user connect using ethernet cable for stability.
+
+---
+
+## Phase 2 Homelab Upgrade Cases (Huawei S5700 + OpenWrt 23.05)
+
+## Case 15: Huawei S5700-LI (`V200R001C00`) Maximum `Vlanif` Limit
+
+- **Challenge:** Running `interface Vlanif 10` on the Huawei S5700-28P-LI-AC threw: `Error: Can not create this interface because the interface number of this type has reached its maximum.` even after running `shutdown` on `Vlanif1`.
+- **Root Cause:** Early VRP builds (`V200R001`, legacy L2 build) on the S5700-LI (Lite) Layer 2 model enforce a hard cap of **1 `Vlanif` SVI** for management. Shutting down `Vlanif1` puts it in `*down` state, so it still exists and occupies that single slot.
+- **Resolution:** Deleted `Vlanif1` first (`undo interface Vlanif 1`), then created `interface Vlanif 10` (`192.168.8.X/24`, chosen from `.2–.99`). All inter-VLAN Layer 3 routing remains on the GL.iNet Flint.
+
+## Case 16: Huawei VRP `V200R001` CLI Differences & Console AAA Lockout Prevention
+
+- **Challenge:** Commands written for newer VRP releases (`password irreversible-cipher`, `ssh server-source -i Vlanif 10`, `display stelnet server status`) are rejected on legacy `VRP V200R001`. Additionally, enabling `authentication-mode aaa` on `user-interface console 0` without allowing `terminal` locks out serial console access.
+- **Root Cause:** `irreversible-cipher` arrived in `V200R005+`, `ssh server-source` arrived in `V200R019+`, and AAA local-users default to only the explicitly listed `service-type` protocols.
+- **Resolution:** Used `password cipher`, verified status via `display ssh server status`, omitted `ssh server-source` (`V200R001` binds to `Vlanif10` automatically), and configured `service-type ssh terminal` on the AAA admin user before enforcing AAA on `console 0`.
+
+## Case 17: Modern OpenSSH Client Negotiation Failures Against Legacy VRP
+
+- **Challenge:** Connecting from modern OpenSSH to `192.168.8.X` failed with `no matching key exchange method`, `no matching host key type`, or `Unable to negotiate ... no matching MAC found. Their offer: hmac-sha1,hmac-sha1-96,hmac-md5,hmac-md5-96`.
+- **Root Cause:** Legacy `VRP V200R001` only offers older SSHv2 KEX (`diffie-hellman-group-exchange-sha1`, `group14-sha1`), `ssh-rsa` host keys, CBC ciphers, and `hmac-sha1` MACs that modern OpenSSH disables by default.
+- **Resolution:** Added a scoped `Host huawei-switch` entry in `~/.ssh/config` enabling `+diffie-hellman-group-exchange-sha1,diffie-hellman-group14-sha1`, `+ssh-rsa`, `+aes128-cbc,aes256-cbc`, and `MACs +hmac-sha1`, and disabled SSHv1 compatibility on the switch (`undo ssh server compatible-ssh1x enable`).
+
+## Case 18: Multi-Homed Windows Subnet Overlap During Switch Bench Testing
+
+- **Challenge:** Pinging or SSHing to the offline Huawei switch (`192.168.8.X`) from a workstation with Ethernet set to `192.168.8.Z/24` timed out (`Connection timed out`) or showed `Reply from 192.168.8.x: Destination host unreachable`.
+- **Root Cause:** The workstation was simultaneously connected to the router's Admin Wi-Fi (`192.168.8.0/24`) and the offline switch Ethernet (`192.168.8.0/24`), causing Windows to route ARP/SYN packets for `192.168.8.X` out the wrong adapter (or use a stale DHCP IP).
+- **Resolution:** Temporarily disconnected Wi-Fi during offline switch bench testing, confirmed `192.168.8.Z/24` was active on the Ethernet adapter only (no default gateway needed for L2 same-subnet testing), and verified SSH before reconnecting Wi-Fi.
+
+## Case 19: Modern OpenSSH `scp` Failing Against OpenWrt Dropbear
+
+- **Challenge:** Downloading `/tmp/pre-upgrade-backup.tar.gz` from the Flint using `scp` failed with `ash: /usr/libexec/sftp-server: not found` and `Connection closed`.
+- **Root Cause:** Newer OpenSSH `scp` clients default to the SFTP subsystem, which OpenWrt's lightweight Dropbear SSH daemon does not bundle by default.
+- **Resolution:** Passed the legacy SCP flag (`scp -O root@192.168.8.1:/tmp/pre-upgrade-backup.tar.gz .`). Note: avoid `ssh ... cat > file.tar.gz` in Windows PowerShell 5.1, as PowerShell's `>` operator corrupts binary files with UTF-16 encoding.
+
+## Case 20: GL.iNet `v4.8.x` Live `/etc/config/network` Drift & Missing `bridge` Binary
+
+- **Challenge:** Overwriting `/etc/config/network` wholesale on GL.iNet `v4.8.x` risks wiping factory `switch0`, per-port MACs, and GL.iNet VPN policy-routing rules. Additionally, `bridge vlan show` returns `not found` because `ip-bridge` is not installed by default.
+- **Root Cause:** GL.iNet stores platform-specific policy rules inside `/etc/config/network` and omits the optional `ip-bridge` package to save NAND flash.
+- **Resolution:** Applied targeted `uci` edits (`while uci -q delete network.@bridge-vlan[0]`, named `vlan10/20/30/40/XX/XXX` sections, `network.lan.device='br-lan.10'`) under a 120-second BusyBox `ash` auto-rollback watchdog, and verified kernel state via `cat /sys/class/net/br-lan/bridge/vlan_filtering`, `ip -br link show`, and `ubus call network.interface.lan status`.
